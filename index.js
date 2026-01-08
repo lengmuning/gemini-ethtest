@@ -12,22 +12,49 @@
 // Gemini API 的基础 URL
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com';
 
-// CORS 响应头
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
+// CORS 基础响应头
+const CORS_BASE_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS, PATCH',
-  'Access-Control-Allow-Headers': '*',
   'Access-Control-Max-Age': '86400',
 };
 
 /**
  * 处理 CORS 预检请求
  */
-function handleOptions() {
+function handleOptions(request) {
+  const headers = new Headers();
+  applyCorsHeaders(headers, request);
   return new Response(null, {
     status: 204,
-    headers: CORS_HEADERS,
+    headers,
   });
+}
+
+/**
+ * 生成并应用 CORS 响应头
+ */
+function applyCorsHeaders(headers, request) {
+  const origin = request.headers.get('Origin') || '*';
+  const reqHeaders = request.headers.get('Access-Control-Request-Headers');
+  const allowHeaders = reqHeaders || '*';
+
+  headers.set('Access-Control-Allow-Origin', origin);
+  headers.set('Access-Control-Allow-Headers', allowHeaders);
+  Object.entries(CORS_BASE_HEADERS).forEach(([key, value]) => {
+    headers.set(key, value);
+  });
+
+  const varyValues = ['Origin', 'Access-Control-Request-Headers'];
+  const existingVary = headers.get('Vary');
+  const varyParts = existingVary
+    ? existingVary.split(',').map((value) => value.trim()).filter(Boolean)
+    : [];
+  varyValues.forEach((value) => {
+    if (!varyParts.includes(value)) {
+      varyParts.push(value);
+    }
+  });
+  headers.set('Vary', varyParts.join(', '));
 }
 
 /**
@@ -46,6 +73,8 @@ async function handleRequest(request) {
   headers.delete('cf-ipcountry');
   headers.delete('cf-ray');
   headers.delete('cf-visitor');
+  headers.delete('forwarded');
+  headers.delete('x-forwarded-for');
   headers.delete('x-forwarded-proto');
   headers.delete('x-real-ip');
   
@@ -71,9 +100,7 @@ async function handleRequest(request) {
     const responseHeaders = new Headers(response.headers);
     
     // 添加 CORS 头
-    Object.entries(CORS_HEADERS).forEach(([key, value]) => {
-      responseHeaders.set(key, value);
-    });
+    applyCorsHeaders(responseHeaders, request);
     
     // 检查是否是流式响应
     const contentType = response.headers.get('content-type') || '';
@@ -109,10 +136,11 @@ async function handleRequest(request) {
       }),
       {
         status: 502,
-        headers: {
-          'Content-Type': 'application/json',
-          ...CORS_HEADERS,
-        },
+        headers: (() => {
+          const headers = new Headers({ 'Content-Type': 'application/json' });
+          applyCorsHeaders(headers, request);
+          return headers;
+        })(),
       }
     );
   }
@@ -125,7 +153,7 @@ export default {
   async fetch(request, env, ctx) {
     // 处理 CORS 预检请求
     if (request.method === 'OPTIONS') {
-      return handleOptions();
+      return handleOptions(request);
     }
     
     // 处理实际请求
